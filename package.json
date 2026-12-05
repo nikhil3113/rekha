@@ -1,0 +1,37 @@
+{
+  "name": "rekha",
+  "private": true,
+  "version": "0.1.0",
+  "description": "A focused NSE charting PWA built around eight drawing tools.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "dev:worker": "wrangler dev --port 8787",
+    "dev:all": "concurrently -k \"npm:dev:worker\" \"npm:dev\"",
+    "build": "tsc -b && tsc -p tsconfig.worker.json && vite build",
+    "deploy": "npm run build && wrangler deploy",
+    "preview": "vite preview",
+    "typecheck": "tsc -b && tsc -p tsconfig.worker.json",
+    "lint": "oxlint",
+    "icons": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-icons.ps1"
+  },
+  "dependencies": {
+    "openalgo-charts": "^2.7.5",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.1.0",
+    "oxlint": "^1.94.0",
+    "playwright-core": "^1.65.2",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0",
+    "vite-plugin-pwa": "^2.0.0",
+    "wrangler": "^4.171.0"
+  }
+}

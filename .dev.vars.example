@@ -1,0 +1,5 @@
+# Local Cloudflare Worker secrets. Copy to .dev.vars (gitignored).
+UPSTOX_ANALYTICS_TOKEN=your_upstox_analytics_token
+
+# Optional override for local mock testing:
+# UPSTOX_BASE_URL=http://127.0.0.1:5050
