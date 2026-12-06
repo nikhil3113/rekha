@@ -151,7 +151,21 @@ export class SyncedWatchlistStore implements WatchlistStore {
   private retryTimer: number | undefined;
   private lastPull = 0;
   private closed = false;
-  private pushing = false;
+  private localChain: Promise<void> = Promise.resolve();
+  private pushChain: Promise<void> = Promise.resolve();
+  private pullPromise: Promise<void> | null = null;
+
+  private readonly handleOnline = (): void => {
+    this.refresh();
+  };
+
+  private readonly handleFocus = (): void => {
+    this.refresh();
+  };
+
+  private readonly handleVisibility = (): void => {
+    if (document.visibilityState === 'visible') this.refresh();
+  };
 
   constructor() {
     this.local =
@@ -159,6 +173,14 @@ export class SyncedWatchlistStore implements WatchlistStore {
         ? createMemoryWatchlistStorage()
         : createIndexedDbWatchlistStorage(indexedDB, 'rekha-wishlist');
     this.repo = new WatchlistRepository(this.local, NAMESPACE);
+
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.handleOnline);
+      window.addEventListener('focus', this.handleFocus);
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.handleVisibility);
+    }
   }
 
   async load(): Promise<WatchlistCatalog> {
@@ -184,7 +206,9 @@ export class SyncedWatchlistStore implements WatchlistStore {
     entries?: readonly WatchlistEntry[],
     options?: WatchlistOperationOptions,
   ): Promise<Watchlist> {
-    const list = await this.repo.createList(name, entries, options);
+    const list = await this.withLocal(() =>
+      this.repo.createList(name, entries, options),
+    );
     this.schedulePush();
     return list;
   }
@@ -194,7 +218,9 @@ export class SyncedWatchlistStore implements WatchlistStore {
     name: string,
     options?: WatchlistOperationOptions,
   ): Promise<Watchlist> {
-    const list = await this.repo.renameList(id, name, options);
+    const list = await this.withLocal(() =>
+      this.repo.renameList(id, name, options),
+    );
     this.schedulePush();
     return list;
   }
@@ -203,7 +229,7 @@ export class SyncedWatchlistStore implements WatchlistStore {
     id: string,
     options?: WatchlistOperationOptions,
   ): Promise<void> {
-    await this.repo.removeList(id, options);
+    await this.withLocal(() => this.repo.removeList(id, options));
     this.schedulePush();
   }
 
@@ -211,7 +237,7 @@ export class SyncedWatchlistStore implements WatchlistStore {
     id: string | null,
     options?: WatchlistOperationOptions,
   ): Promise<void> {
-    await this.repo.setActiveList(id, options);
+    await this.withLocal(() => this.repo.setActiveList(id, options));
     this.schedulePush();
   }
 
@@ -220,7 +246,9 @@ export class SyncedWatchlistStore implements WatchlistStore {
     entry: WatchlistEntry,
     options?: WatchlistOperationOptions & { index?: number },
   ): Promise<Watchlist> {
-    const list = await this.repo.addEntry(id, entry, options);
+    const list = await this.withLocal(() =>
+      this.repo.addEntry(id, entry, options),
+    );
     this.schedulePush();
     return list;
   }
@@ -230,7 +258,9 @@ export class SyncedWatchlistStore implements WatchlistStore {
     entry: WatchlistEntry,
     options?: WatchlistOperationOptions,
   ): Promise<Watchlist> {
-    const list = await this.repo.removeEntry(id, entry, options);
+    const list = await this.withLocal(() =>
+      this.repo.removeEntry(id, entry, options),
+    );
     this.schedulePush();
     return list;
   }
@@ -241,7 +271,9 @@ export class SyncedWatchlistStore implements WatchlistStore {
     index: number,
     options?: WatchlistOperationOptions,
   ): Promise<Watchlist> {
-    const list = await this.repo.moveEntry(id, entry, index, options);
+    const list = await this.withLocal(() =>
+      this.repo.moveEntry(id, entry, index, options),
+    );
     this.schedulePush();
     return list;
   }
@@ -254,7 +286,36 @@ export class SyncedWatchlistStore implements WatchlistStore {
     if (this.retryTimer !== undefined) window.clearTimeout(this.retryTimer);
     this.listeners.clear();
 
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.handleOnline);
+      window.removeEventListener('focus', this.handleFocus);
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.handleVisibility);
+    }
+
+    await this.localChain.catch(() => undefined);
     await this.local.close?.();
+  }
+
+  private withLocal<T>(task: () => Promise<T>): Promise<T> {
+    if (this.closed) {
+      return Promise.reject(new Error('The wishlist store is closed'));
+    }
+
+    const run = this.localChain.then(task, task);
+    this.localChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private refresh(): void {
+    if (this.closed) return;
+
+    void this.push();
+    if (this.listeners.size > 0) void this.pull();
   }
 
   private async readLocal(): Promise<WatchlistCatalog | null> {
@@ -289,6 +350,9 @@ export class SyncedWatchlistStore implements WatchlistStore {
   }
 
   private remember(version: number, text: string): void {
+    // A pull started before a push can finish later; never move the baseline
+    // back to an older server version.
+    if (this.meta && version < this.meta.version) return;
     this.meta = { version, text };
     writeMeta(this.meta);
   }
@@ -299,64 +363,79 @@ export class SyncedWatchlistStore implements WatchlistStore {
     for (const listener of this.listeners) listener(copy);
   }
 
-  private async pull(): Promise<void> {
-    if (this.closed) return;
+  private pull(): Promise<void> {
+    if (this.closed) return Promise.resolve();
+
     const now = Date.now();
-    if (now - this.lastPull < PULL_THROTTLE_MS) return;
+    if (now - this.lastPull < PULL_THROTTLE_MS) return Promise.resolve();
     this.lastPull = now;
 
-    let remoteDoc;
-    try {
-      remoteDoc = await getSyncDocument(SERVER_KEY);
-    } catch (error) {
-      noteSyncFailure(error);
-      return;
-    }
+    if (this.pullPromise) return this.pullPromise;
 
+    this.pullPromise = this.pullOnce()
+      .catch((error: unknown) => {
+        noteSyncFailure(error);
+      })
+      .finally(() => {
+        this.pullPromise = null;
+      });
+
+    return this.pullPromise;
+  }
+
+  private async pullOnce(): Promise<void> {
+    const remoteDoc = await getSyncDocument(SERVER_KEY);
     if (this.closed) return;
 
-    const doc = remoteDoc;
-    if (!doc) {
-      this.schedulePush();
-      return;
+    const action = await this.withLocal(
+      async (): Promise<{ value: string; baseVersion: number } | null> => {
+        const doc = remoteDoc;
+        if (!doc) {
+          this.schedulePush();
+          return null;
+        }
+
+        const remote = parseCatalog(doc.value);
+        if (!remote) return null;
+
+        const local = await this.readLocal();
+        if (!local) {
+          await this.adoptRemote(remote, doc.version);
+          return null;
+        }
+
+        const localText = JSON.stringify(local);
+        const meta = this.meta;
+
+        if (meta && meta.version === doc.version && meta.text === localText) {
+          noteSyncSuccess();
+          return null;
+        }
+
+        const localChanged = meta
+          ? localText !== meta.text
+          : local.lists.length > 0;
+        const remoteChanged = meta ? meta.version !== doc.version : true;
+
+        if (!localChanged) {
+          await this.adoptRemote(remote, doc.version);
+          return null;
+        }
+
+        if (!remoteChanged) {
+          return { value: localText, baseVersion: meta?.version ?? 0 };
+        }
+
+        const merged = mergeCatalogs(local, remote);
+        const normalized = await this.writeLocal(merged);
+        this.emit(normalized);
+        return { value: JSON.stringify(normalized), baseVersion: doc.version };
+      },
+    );
+
+    if (action) {
+      await this.pushValue(action.value, action.baseVersion);
     }
-
-    const remote = parseCatalog(doc.value);
-    if (!remote) return;
-
-    const local = await this.readLocal();
-    if (!local) {
-      await this.adoptRemote(remote, doc.version);
-      return;
-    }
-
-    const localText = JSON.stringify(local);
-    const meta = this.meta;
-
-    if (meta && meta.version === doc.version && meta.text === localText) {
-      noteSyncSuccess();
-      return;
-    }
-
-    const localChanged = meta
-      ? localText !== meta.text
-      : local.lists.length > 0;
-    const remoteChanged = meta ? meta.version !== doc.version : true;
-
-    if (!localChanged) {
-      await this.adoptRemote(remote, doc.version);
-      return;
-    }
-
-    if (!remoteChanged) {
-      this.schedulePush();
-      return;
-    }
-
-    const merged = mergeCatalogs(local, remote);
-    const normalized = await this.writeLocal(merged);
-    this.emit(normalized);
-    await this.pushValue(JSON.stringify(normalized), doc.version);
   }
 
   private async adoptRemote(
@@ -388,24 +467,32 @@ export class SyncedWatchlistStore implements WatchlistStore {
     }, RETRY_DELAY_MS);
   }
 
-  private async push(): Promise<void> {
-    if (this.closed || this.pushing) return;
-    this.pushing = true;
+  private push(): Promise<void> {
+    if (this.closed) return Promise.resolve();
 
-    try {
-      const catalog = await this.repo.load();
-      const value = JSON.stringify(catalog);
-      const meta = this.meta;
+    const run = this.pushChain.then(
+      () => this.pushOnce(),
+      () => this.pushOnce(),
+    );
+    this.pushChain = run.then(
+      () => undefined,
+      () => undefined,
+    );
 
-      if (meta?.text === value) return;
-
-      await this.pushValue(value, meta?.version ?? 0);
-    } catch (error) {
+    return run.catch((error: unknown) => {
       noteSyncFailure(error);
       this.scheduleRetry();
-    } finally {
-      this.pushing = false;
-    }
+    });
+  }
+
+  private async pushOnce(): Promise<void> {
+    const catalog = await this.repo.load();
+    const value = JSON.stringify(catalog);
+    const meta = this.meta;
+
+    if (meta?.text === value) return;
+
+    await this.pushValue(value, meta?.version ?? 0);
   }
 
   private async pushValue(value: string, baseVersion: number): Promise<void> {
@@ -433,19 +520,24 @@ export class SyncedWatchlistStore implements WatchlistStore {
         return;
       }
 
+      const conflict = error.doc;
+
       try {
-        const local = parseCatalog(value);
-        const remote = parseCatalog(error.doc.value);
+        const mergedText = await this.withLocal(async () => {
+          const current = (await this.readLocal()) ?? parseCatalog(value);
+          const remote = parseCatalog(conflict.value);
+          if (!current || !remote) return null;
 
-        if (local && remote) {
-          const merged = mergeCatalogs(local, remote);
+          const merged = mergeCatalogs(current, remote);
           const normalized = await this.writeLocal(merged);
-          const mergedText = JSON.stringify(normalized);
           this.emit(normalized);
+          return JSON.stringify(normalized);
+        });
 
+        if (mergedText) {
           const doc = await putSyncDocument(SERVER_KEY, {
             value: mergedText,
-            baseVersion: error.doc.version,
+            baseVersion: conflict.version,
           });
           this.remember(doc.version, mergedText);
           noteSyncSuccess();

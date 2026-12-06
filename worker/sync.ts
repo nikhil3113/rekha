@@ -1,4 +1,11 @@
 import { DurableObject } from 'cloudflare:workers';
+import {
+  accessIdentity,
+  clearAccessKeyCache,
+  getAccessKeys,
+  normalizeIssuer,
+  verifyAccessJwt,
+} from './access';
 import { jsonResponse } from './upstox';
 import type { Env } from './types';
 
@@ -335,30 +342,57 @@ function isLocalHost(hostname: string): boolean {
  * Production identity comes from Cloudflare Access; a local `wrangler dev` has
  * no Access layer, so `SYNC_DEV_USER` supplies one.
  */
-export function resolveSyncUser(request: Request, env: Env): string | null {
+/** Whether this deployment has enough configuration to attempt sync. */
+export function syncConfigured(request: Request, env: Env): boolean {
   const url = new URL(request.url);
-  const accessEmail = request.headers
-    .get('cf-access-authenticated-user-email')
-    ?.trim()
-    .toLowerCase();
-  const accessClientId = request.headers
-    .get('cf-access-client-id')
-    ?.trim()
-    .toLowerCase();
+  const devUser = env.SYNC_DEV_USER?.trim();
+  if (isLocalHost(url.hostname)) return true;
+  if (url.protocol === 'http:' && devUser) return true;
+  return Boolean(env.ACCESS_TEAM_DOMAIN?.trim() && env.ACCESS_AUDIENCE?.trim());
+}
+
+export async function resolveSyncUser(
+  request: Request,
+  env: Env,
+): Promise<string | null> {
+  const url = new URL(request.url);
   const devUser = env.SYNC_DEV_USER?.trim().toLowerCase();
 
   // Wrangler rewrites a local request to the configured route, so the host
   // alone cannot tell dev from production. `SYNC_DEV_USER` belongs in
   // .dev.vars (local only); it is never set on the deployed Worker.
-  return (
-    accessEmail ||
-    accessClientId ||
-    (isLocalHost(url.hostname)
-      ? devUser || 'local-dev'
-      : url.protocol === 'http:' && devUser
-        ? devUser
-        : null)
-  );
+  if (isLocalHost(url.hostname)) return devUser || 'local-dev';
+  if (url.protocol === 'http:' && devUser) return devUser;
+
+  const teamDomain = env.ACCESS_TEAM_DOMAIN?.trim();
+  const audience = env.ACCESS_AUDIENCE?.trim();
+  if (!teamDomain || !audience) return null;
+
+  const token = request.headers.get('cf-access-jwt-assertion');
+  if (!token) return null;
+
+  const issuer = normalizeIssuer(teamDomain);
+
+  try {
+    let claims = await verifyAccessJwt(token, await getAccessKeys(issuer), {
+      audience,
+      issuer,
+    });
+
+    if (!claims) {
+      // A key may have rotated since the cached set was fetched. Refresh once.
+      clearAccessKeyCache();
+      claims = await verifyAccessJwt(token, await getAccessKeys(issuer), {
+        audience,
+        issuer,
+      });
+    }
+
+    return claims ? accessIdentity(claims) : null;
+  } catch (error) {
+    console.warn('Access JWT verification failed', error);
+    return null;
+  }
 }
 
 /** The public sync entrance. */
@@ -366,7 +400,7 @@ export async function handleSync(
   request: Request,
   env: Env,
 ): Promise<Response> {
-  const user = resolveSyncUser(request, env);
+  const user = await resolveSyncUser(request, env);
 
   if (!user) {
     return jsonResponse(

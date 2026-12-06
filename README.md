@@ -153,8 +153,13 @@ Deploy:
 ```bash
 npm run build
 npx wrangler secret put UPSTOX_ANALYTICS_TOKEN
+npx wrangler secret put ACCESS_TEAM_DOMAIN
+npx wrangler secret put ACCESS_AUDIENCE
 npm run deploy
 ```
+
+`ACCESS_TEAM_DOMAIN` and `ACCESS_AUDIENCE` can also be set in the dashboard
+under **Settings → Variables and Secrets** after the Access application exists.
 
 `wrangler.jsonc` serves the PWA from `./dist`, routes `/api/*` to the Worker and
 uses the SPA fallback for client-side routes. It also binds the custom domain:
@@ -170,7 +175,7 @@ disabled by default once a route is present, so the only public entry point is
 
 `wrangler.jsonc` also declares the `SyncRoom` Durable Object migration, so the
 same deploy creates the sync namespace. No separate D1 or KV resource is
-needed.
+needed. Sync remains off until the Access JWT values are configured.
 
 ### 5. Protect it with Cloudflare Access
 
@@ -183,6 +188,9 @@ In Cloudflare Zero Trust:
 2. Application domain: `rekha.nikchavan.dev`.
 3. Policy: **Allow** and add your email.
 4. Save and test in a private browser window.
+5. Copy the **Application Audience (AUD) Tag** from the application overview,
+   then set `ACCESS_AUDIENCE` and `ACCESS_TEAM_DOMAIN` on the Worker. Restart or
+   redeploy so the sync health check picks them up.
 
 Test the installed PWA as well; Cloudflare Access login inside a standalone PWA
 can be awkward on some phones.
@@ -208,19 +216,32 @@ conflict, merges, and retries. No D1 or KV resource needs to be created;
 
 ### Identity
 
-Production identity comes from **Cloudflare Access**:
+Production identity comes from **Cloudflare Access**. The Worker verifies the
+`Cf-Access-Jwt-Assertion` header itself: RS256 signature against the team’s
+published Access keys, plus the application audience, issuer and token
+lifetime. It does not trust the email or client-id headers on their own.
 
-- `Cf-Access-Authenticated-User-Email` (normal Access login), or
-- `Cf-Access-Client-Id` (Access service token).
+Set these on the deployed Worker under **Settings → Variables and Secrets**:
 
-Both devices must reach the app through Access as the same person. If the
-header is missing, sync returns `401`, the app keeps working locally and the
-header shows **Local only** instead of **Synced**. This is intentional: an
-unprotected deployment must not expose a public drawings bucket.
+```dotenv
+ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com
+ACCESS_AUDIENCE=your_access_application_aud_tag
+```
+
+- The AUD tag is on the Access application’s **Overview** page.
+- The team domain is the `*.cloudflareaccess.com` domain shown in Zero Trust
+  settings, for example `yourteam.cloudflareaccess.com`.
+- Without both values, sync stays off and the header shows **Local only**.
+  The chart and wishlist keep working locally.
+
+Both devices must sign in to Access as the same person. An invalid or missing
+token returns `401`. Service-token logins are keyed by the JWT’s
+`common_name`.
 
 For local development, `SYNC_DEV_USER=local-dev` in `.dev.vars` supplies the
-identity. Wrangler serves a local request under the deployed hostname, so the
-host alone cannot distinguish dev from production.
+identity and skips JWT verification. Wrangler serves a local request under the
+deployed hostname, so the host alone cannot distinguish dev from production.
+Never set `SYNC_DEV_USER` on the deployed Worker.
 
 ### Conflict behavior
 
@@ -264,6 +285,8 @@ PWA
 ```
 
 - **`worker/index.ts`** — Worker routes and static asset fallback.
+- **`worker/access.ts`** — verifies the Cloudflare Access application JWT
+  against the team’s published keys, audience and issuer.
 - **`worker/sync.ts`** — Access identity, `SyncRoom` Durable Object and the
   revision-checked `/api/sync` routes.
 - **`worker/upstox.ts`** — Upstox REST adapter:
@@ -312,6 +335,8 @@ node scripts/test-mobile.mjs       # mobile Draw sheet, interval and symbol swit
 node scripts/test-wishlist.mjs     # add, quote, chart and persist wishlist rows
 node scripts/test-sync.mjs         # desktop ↔ mobile drawings and wishlist
 node scripts/test-sync-merge.mjs   # offline edits on two devices merge, not overwrite
+node scripts/test-sync-wishlist.mjs # offline retry and in-flight push queue
+node scripts/test-access-jwt.mjs   # Access JWT signature, audience, expiry and service tokens
 ```
 
 The sync tests need the built app and a local Worker with the sync identity:
@@ -322,10 +347,12 @@ npx wrangler dev --port 8788 --local --var SYNC_DEV_USER:local-dev
 # in another terminal:
 node scripts/test-sync.mjs
 node scripts/test-sync-merge.mjs
+node scripts/test-sync-wishlist.mjs
 ```
 
-Both scripts clear the local sync identity's documents first, then use two
-isolated browser contexts as two devices.
+The sync scripts clear the local sync identity's documents first, then use
+isolated browser contexts as separate devices. `test-access-jwt.mjs` runs
+without a server.
 
 Upstox full-stack test with a mock Upstox API:
 
@@ -356,9 +383,10 @@ Use `?poll=1` to force polling outside market hours in tests.
 - Private use only. Do not share the deployment or use it for a public service
   without an authorised data licence.
 - No order placement. This is a charting tool.
-- Sync needs Cloudflare Access on the same deployment; without it the app
-  remains local-only. A standalone PWA can occasionally lose the Access session
-  on some phones; open the app in a browser to sign in again.
+- Sync needs Cloudflare Access and the `ACCESS_TEAM_DOMAIN` /
+  `ACCESS_AUDIENCE` Worker variables; without them the app remains local-only.
+  A standalone PWA can occasionally lose the Access session on some phones;
+  open the app in a browser to sign in again.
 - Sync merges by document, not by individual drawing edit. Two people using
   the same Access identity would share one workspace by design.
 - A wishlist list deleted on one device while another adds symbols to it can

@@ -6,5 +6,11 @@ UPSTOX_ANALYTICS_TOKEN=your_upstox_analytics_token
 # the deployed Worker: production identity comes from Cloudflare Access.
 SYNC_DEV_USER=local-dev
 
+# Production sync verifies the Cloudflare Access JWT. Set these on the deployed
+# Worker under Settings > Variables and Secrets (not here, unless testing the
+# JWT path locally).
+# ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com
+# ACCESS_AUDIENCE=your_access_application_aud_tag
+
 # Optional override for local mock testing:
 # UPSTOX_BASE_URL=http://127.0.0.1:5050

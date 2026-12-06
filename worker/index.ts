@@ -1,4 +1,4 @@
-import { handleSync, resolveSyncUser, SyncRoom } from './sync';
+import { handleSync, syncConfigured, SyncRoom } from './sync';
 import type { Env } from './types';
 import {
   UpstoxError,
@@ -21,7 +21,7 @@ export default {
           status: 'ok',
           service: 'rekha',
           tokenConfigured: Boolean(env.UPSTOX_ANALYTICS_TOKEN),
-          sync: Boolean(resolveSyncUser(request, env)),
+          sync: syncConfigured(request, env),
         });
       }
 
