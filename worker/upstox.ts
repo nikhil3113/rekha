@@ -182,6 +182,49 @@ function mergeBars(...groups: Bar[][]): Bar[] {
   return [...merged.values()].sort((a, b) => a.time - b.time);
 }
 
+type LtpQuote = {
+  last: number;
+  ltq?: number;
+  volume?: number;
+  previousClose?: number;
+};
+
+/**
+ * Upstox keys the LTP payload by `NSE_EQ:INE...` while it returns
+ * `instrument_token` with a pipe. Normalise both to one lookup key.
+ */
+function ltpRows(payload: Record<string, unknown>): Map<string, Record<string, unknown>> {
+  const rows = new Map<string, Record<string, unknown>>();
+  const data = payload.data;
+  if (!data || typeof data !== 'object') return rows;
+
+  for (const [key, value] of Object.entries(data as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') continue;
+    const row = value as Record<string, unknown>;
+    rows.set(String(row.instrument_token ?? key).replaceAll(':', '|'), row);
+  }
+
+  return rows;
+}
+
+function parseLtp(row: Record<string, unknown> | undefined): LtpQuote | null {
+  if (!row) return null;
+
+  const last = Number(row.last_price ?? row.ltp);
+  if (!Number.isFinite(last) || last <= 0) return null;
+
+  const ltq = Number(row.ltq);
+  const volume = Number(row.volume);
+  const previousClose = Number(row.cp);
+
+  return {
+    last,
+    ...(Number.isFinite(ltq) ? { ltq } : {}),
+    ...(Number.isFinite(volume) ? { volume } : {}),
+    ...(Number.isFinite(previousClose) && previousClose > 0 ? { previousClose } : {}),
+  };
+}
+
 async function resolveInstrumentKey(
   env: Env,
   symbol: string,
@@ -311,32 +354,101 @@ export async function handleQuote(request: Request, env: Env): Promise<Response>
     `/v3/market-quote/ltp?instrument_key=${encodeURIComponent(instrumentKey)}`,
   );
 
-  const data = payload.data;
-  if (!data || typeof data !== 'object') {
+  const rows = ltpRows(payload);
+  if (!rows.has(instrumentKey)) {
     throw new UpstoxError(502, `No quote returned for ${symbol}`);
   }
 
-  const row = Object.values(data as Record<string, unknown>)[0] as
-    | Record<string, unknown>
-    | undefined;
-  const lastPrice = Number(row?.last_price ?? row?.ltp);
-  if (!Number.isFinite(lastPrice)) {
+  const quote = parseLtp(rows.get(instrumentKey));
+  if (!quote) {
     throw new UpstoxError(502, `Invalid quote returned for ${symbol}`);
   }
-
-  const ltq = Number(row?.ltq);
-  const volume = Number(row?.volume);
-  const previousClose = Number(row?.cp);
 
   return jsonResponse({
     symbol,
     exchange,
-    lastPrice,
-    ...(Number.isFinite(ltq) ? { ltq } : {}),
-    ...(Number.isFinite(volume) ? { volume } : {}),
-    ...(Number.isFinite(previousClose) ? { previousClose } : {}),
+    lastPrice: quote.last,
+    ...(quote.ltq !== undefined ? { ltq: quote.ltq } : {}),
+    ...(quote.volume !== undefined ? { volume: quote.volume } : {}),
+    ...(quote.previousClose !== undefined ? { previousClose: quote.previousClose } : {}),
     timestamp: Math.floor(Date.now() / 1000),
   });
+}
+
+/**
+ * One Upstox LTP request for every visible wishlist row. The widget asks for
+ * the rows on screen, and Upstox accepts up to 500 instrument keys per call.
+ */
+export async function handleQuotes(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const symbols = url.searchParams.getAll('symbol');
+  const exchanges = url.searchParams.getAll('exchange');
+
+  const requested = symbols
+    .map((symbol, index) => ({
+      symbol: symbol.trim(),
+      exchange: (exchanges[index] ?? 'NSE').trim().toUpperCase() || 'NSE',
+    }))
+    .filter((item) => item.symbol.length > 0)
+    .slice(0, 500);
+
+  if (requested.length === 0) return jsonResponse({ quotes: [] });
+
+  // A symbol that cannot be resolved is left out rather than failing the
+  // whole list; the panel marks its row unavailable. Resolve in small
+  // batches so a long first open stays inside the instrument-search limit.
+  const resolved: Array<{ symbol: string; exchange: string; key: string | null }> = [];
+  for (let index = 0; index < requested.length; index += 10) {
+    const batch = requested.slice(index, index + 10);
+    resolved.push(
+      ...(await Promise.all(
+        batch.map(async (item) => {
+          try {
+            return {
+              ...item,
+              key: await resolveInstrumentKey(env, item.symbol, item.exchange),
+            };
+          } catch {
+            return { ...item, key: null };
+          }
+        }),
+      )),
+    );
+  }
+
+  const keys = [
+    ...new Set(resolved.map((item) => item.key).filter((key): key is string => key !== null)),
+  ];
+  if (keys.length === 0) return jsonResponse({ quotes: [] });
+
+  const payload = await upstox(
+    env,
+    `/v3/market-quote/ltp?instrument_key=${encodeURIComponent(keys.join(','))}`,
+  );
+  const rows = ltpRows(payload);
+  const time = Math.floor(Date.now() / 1_000);
+
+  const quotes = resolved.flatMap((item) => {
+    if (item.key === null) return [];
+
+    const quote = parseLtp(rows.get(item.key));
+    if (!quote) return [];
+
+    return [
+      {
+        symbol: item.symbol,
+        exchange: item.exchange,
+        last: quote.last,
+        ...(quote.previousClose !== undefined
+          ? { previousClose: quote.previousClose }
+          : {}),
+        ...(quote.volume !== undefined ? { volume: quote.volume } : {}),
+        time,
+      },
+    ];
+  });
+
+  return jsonResponse({ quotes }, 200);
 }
 
 export async function handleSearch(request: Request, env: Env): Promise<Response> {

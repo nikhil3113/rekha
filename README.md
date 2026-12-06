@@ -11,6 +11,7 @@ Arrow Mark Up and Arrow Mark Down.**
 - Installable PWA: manifest, service worker, offline app shell and an install prompt.
 - The eight drawing tools, with selection, move, delete, magnet and undo/redo.
 - Per-instrument drawings saved locally in IndexedDB; they survive reloads and offline use.
+- A wishlist of stocks with live prices, one-tap charting and local persistence.
 - NSE symbols and 5m / 15m / 1h / 1D / 1W intervals.
 - Symbol search, chart types and the OpenAlgo Charts indicator library.
 - Mobile layout with the packaged Draw sheet; desktop with a focused custom rail.
@@ -41,6 +42,25 @@ Regenerate the PWA icons (Windows):
 ```bash
 npm run icons
 ```
+
+## Wishlist
+
+![Rekha wishlist](artifacts/wishlist.png)
+
+Open **Wishlist** in the chart's top bar, the star in the app header on a
+phone, or under **More**. The panel starts empty:
+
+- **Add NIFTY 50** (the chart symbol) adds whatever instrument is loaded.
+- Type in **Add symbol** to search NSE, or press Enter to add the typed symbol.
+- Click a row to chart it. The active row is marked.
+- **New**, **Rename** and **Delete** manage named lists.
+
+In Upstox mode prices come from `/api/quotes`, one LTP request for every row on
+screen. Demo mode uses simulated quotes from the demo feed. A row without a
+quote shows `n/a`, never a candle close.
+
+Wishlists live in IndexedDB on this device, beside the chart layout, so they
+survive reloads and offline use. They are not synced to a server.
 
 ## Live data: Upstox direct on Cloudflare
 
@@ -158,6 +178,7 @@ Rekha PWA (Cloudflare Workers Static Assets)
   │
   ├─ GET /api/bars     → Upstox historical + intraday candles
   ├─ GET /api/quote    → Upstox LTP V3
+  ├─ GET /api/quotes   → Upstox LTP V3 for wishlist rows
   ├─ GET /api/search   → Upstox instrument search
   └─ GET /api/health   → Worker status
 
@@ -165,8 +186,10 @@ Cloudflare Worker
   └─ Upstox API (Analytics Token in a Worker secret)
 
 PWA
-  └─ UpstoxFeed implements DataFeed:
-       getBars, searchSymbols, subscribeBars (3-second quote polling)
+  ├─ UpstoxFeed implements DataFeed:
+  │    getBars, searchSymbols, subscribeBars (3-second quote polling)
+  └─ UpstoxQuoteFeed implements QuoteFeed:
+       getQuotes (/api/quotes, visible wishlist rows)
 ```
 
 - **`worker/index.ts`** — Worker routes and static asset fallback.
@@ -178,7 +201,12 @@ PWA
   - history from `/api/bars`
   - quotes from `/api/quote`
   - `CandleBuilder` from OpenAlgo Charts for live bars
-- **`src/feed.ts`** — chooses demo or Upstox based on `VITE_DATA_SOURCE`.
+- **`src/wishlist.ts`** — named wishlists persisted in IndexedDB through the
+  OpenAlgo Charts watchlist store.
+- **`src/quoteFeed.ts`** — batch quote source for wishlist rows, one
+  `/api/quotes` request per poll.
+- **`src/feed.ts`** — chooses demo or Upstox based on `VITE_DATA_SOURCE` and
+  supplies the matching quote source.
 - **`vite.config.ts`** — dev/preview proxy `/api` → `127.0.0.1:8787`;
   service worker uses `NetworkOnly` for `/api/`.
 - **`wrangler.jsonc`** — Worker + static assets configuration.
@@ -188,6 +216,7 @@ PWA
 - Historical: `GET /v3/historical-candle/{instrument_key}/{unit}/{interval}/{to_date}/{from_date}`
 - Intraday: `GET /v3/historical-candle/intraday/{instrument_key}/{unit}/{interval}`
 - LTP: `GET /v3/market-quote/ltp?instrument_key=...`
+- LTP batch: up to 500 comma-separated instrument keys per request.
 - Instrument search: `GET /v2/instruments/search?query=...`
 - Auth header: `Authorization: Bearer <analytics_token>`
 - Rate limits: 50 requests/sec, 500/min and 2,000/30 min for market-data APIs.
@@ -203,6 +232,7 @@ bars are built from quote polls.
 node scripts/test-tools.mjs   # all 8 tools, undo/redo, stale/load-error checks
 node scripts/test-pwa.mjs     # manifest, service worker, persistence, offline reload
 node scripts/test-mobile.mjs  # mobile Draw sheet, interval and symbol switching
+node scripts/test-wishlist.mjs # add, quote, chart and persist wishlist rows
 ```
 
 Upstox full-stack test with a mock Upstox API:
@@ -227,13 +257,14 @@ Use `?poll=1` to force polling outside market hours in tests.
 ## Limitations
 
 - Polling is every 3 seconds, not tick-by-tick. Add a Durable Object WebSocket
-  relay later if needed.
+  relay later if needed. Wishlist quotes refresh every 5 seconds from a
+  snapshot.
 - Upstox Analytics Token expires after 1 year; generate a new one and update the
   Worker secret.
 - Private use only. Do not share the deployment or use it for a public service
   without an authorised data licence.
 - No order placement. This is a charting tool.
-- No cloud sync for drawings yet; they live in the browser’s IndexedDB.
+- No cloud sync for drawings or wishlists yet; they live in the browser’s IndexedDB.
 - Daily/weekly forming bars are approximated from quotes; add intraday
   aggregation if you need exact daily OHLC while the market is open.
 

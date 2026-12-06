@@ -4,6 +4,9 @@ import type {
   BarsPageRequest,
   BarsRequest,
   DataFeed,
+  QuoteFeed,
+  QuoteRequest,
+  QuoteSnapshot,
   SymbolMatch,
   SymbolSearchRequest,
 } from 'openalgo-charts';
@@ -285,7 +288,7 @@ function generateBars(def: SymbolDef, intervalSeconds: number, nowMs: number): B
   return bars;
 }
 
-export class DemoFeed implements DataFeed {
+export class DemoFeed implements DataFeed, QuoteFeed {
   private readonly cache = new Map<string, Bar[]>();
 
   private keyFor(request: Pick<BarsRequest, 'symbol' | 'exchange' | 'interval'>): string {
@@ -327,6 +330,43 @@ export class DemoFeed implements DataFeed {
       hasMore: all.length > bars.length,
       nextBefore: bars[0]?.time,
     };
+  }
+
+  /**
+   * Simulated wishlist quotes. The last price drifts inside a one-minute
+   * bucket so the list feels alive, while the previous close comes from the
+   * daily series so the change figure stays consistent with the chart.
+   */
+  async getQuotes(request: QuoteRequest): Promise<QuoteSnapshot[]> {
+    const now = Date.now();
+    const nowSeconds = Math.floor(now / 1_000);
+    const bucket = Math.floor(now / 60_000);
+
+    return request.instruments.map(({ symbol, exchange }) => {
+      const def = findSymbol(symbol, exchange);
+      const daily = this.barsFor({ symbol, exchange: def.exchange, interval: '1d' });
+      const previousClose = daily.at(-2)?.close ?? def.base;
+      const random = mulberry32(
+        hashString(`quote|${def.symbol}|${def.exchange}|${bucket}`),
+      );
+      const drift = (random() - 0.5) * def.dailyVol * 0.4;
+
+      return {
+        symbol,
+        exchange: exchange || def.exchange,
+        last: roundPrice(def.base * (1 + drift)),
+        previousClose: roundPrice(previousClose),
+        ...(def.dailyVolume === undefined
+          ? {}
+          : {
+              volume: Math.max(
+                1,
+                Math.round(def.dailyVolume * (0.45 + random() * 0.35)),
+              ),
+            }),
+        time: nowSeconds,
+      };
+    });
   }
 
   async searchSymbols(request: SymbolSearchRequest): Promise<SymbolMatch[]> {
