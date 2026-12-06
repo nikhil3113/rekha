@@ -13,6 +13,11 @@
     "bindings": [{ "name": "SYNC", "class_name": "SyncRoom" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SyncRoom"] }],
+  "previews": {
+    "durable_objects": {
+      "bindings": [{ "name": "SYNC", "class_name": "SyncRoom" }]
+    }
+  },
   "routes": [{ "pattern": "rekha.nikchavan.dev", "custom_domain": true }],
   "observability": {
     "enabled": true
