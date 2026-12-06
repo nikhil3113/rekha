@@ -150,6 +150,66 @@ button {
   flex: 0 0 auto;
 }
 
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.sync-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.sync-pill--synced {
+  color: #a7f3cf;
+  border-color: rgba(61, 220, 151, 0.3);
+  background: rgba(61, 220, 151, 0.06);
+}
+
+.sync-pill--synced .sync-dot {
+  background: var(--accent);
+  box-shadow: 0 0 8px rgba(61, 220, 151, 0.6);
+}
+
+.sync-pill--syncing {
+  color: var(--amber);
+  border-color: rgba(251, 191, 36, 0.28);
+}
+
+.sync-pill--syncing .sync-dot {
+  animation: sync-pulse 1s ease-in-out infinite;
+}
+
+.sync-pill--offline,
+.sync-pill--error {
+  color: var(--amber);
+  border-color: rgba(251, 191, 36, 0.24);
+}
+
+.sync-pill--unavailable {
+  color: var(--muted);
+}
+
+@keyframes sync-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
 .install-button {
   display: inline-flex;
   align-items: center;
@@ -571,6 +631,10 @@ button {
     display: none;
   }
 
+  .sync-pill {
+    padding: 4px 7px;
+  }
+
   .offline-pill {
     display: none;
   }
@@ -588,6 +652,10 @@ button {
 @media (prefers-reduced-motion: reduce) {
   .spinner {
     animation-duration: 1.8s;
+  }
+
+  .sync-pill--syncing .sync-dot {
+    animation: none;
   }
 
   .install-button {

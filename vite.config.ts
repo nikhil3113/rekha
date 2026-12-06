@@ -19,7 +19,7 @@ export default defineConfig({
         name: 'Rekha — NSE Charting',
         short_name: 'Rekha',
         description:
-          'A focused NSE charting PWA with trendlines, rays, brushes, ranges and arrows. Drawings save on your device.',
+          'A focused NSE charting PWA with trendlines, rays, brushes, ranges and arrows. Drawings and wishlists sync across devices.',
         id: '/',
         start_url: '/',
         scope: '/',

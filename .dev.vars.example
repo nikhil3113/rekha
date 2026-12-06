@@ -1,5 +1,10 @@
 # Local Cloudflare Worker secrets. Copy to .dev.vars (gitignored).
 UPSTOX_ANALYTICS_TOKEN=your_upstox_analytics_token
 
+# Local-only sync identity. Wrangler serves a dev request under the deployed
+# route, so this is what tells the Worker the request is local. Never set it on
+# the deployed Worker: production identity comes from Cloudflare Access.
+SYNC_DEV_USER=local-dev
+
 # Optional override for local mock testing:
 # UPSTOX_BASE_URL=http://127.0.0.1:5050

@@ -3,6 +3,8 @@ import { SessionCalendar, type DataFeed } from 'openalgo-charts';
 import 'openalgo-charts/indicators';
 import { createWidget, type Widget } from 'openalgo-charts/widget';
 import { createFeed, type FeedSource } from './feed';
+import { SyncBadge, SyncFootNote } from './SyncBadge';
+import { DrawingsSync } from './sync/drawings';
 import { ToolRail } from './ToolRail';
 import { createWishlist } from './wishlist';
 import './App.css';
@@ -145,6 +147,7 @@ export default function App() {
 
     let disposed = false;
     let created: Widget | null = null;
+    let drawingSync: DrawingsSync | null = null;
     let disposeFeed: () => void = () => undefined;
     let disposeWishlist: () => void = () => undefined;
 
@@ -194,9 +197,13 @@ export default function App() {
       // no credentials; the widget owns the chart and its local drawings.
       (window as Window & { __rekha?: Widget }).__rekha = created;
 
+      drawingSync = new DrawingsSync(created);
+
       created.ready
         .then(() => {
-          if (!disposed) setReady(true);
+          if (disposed) return;
+          setReady(true);
+          void drawingSync?.start();
         })
         .catch((reason: unknown) => {
           if (!disposed) setError(reason instanceof Error ? reason.message : String(reason));
@@ -207,6 +214,7 @@ export default function App() {
 
     return () => {
       disposed = true;
+      drawingSync?.stop();
       created?.destroy();
       disposeWishlist();
       disposeFeed();
@@ -245,11 +253,13 @@ export default function App() {
                 </span>
               )}
             </div>
-            <p>Focused NSE charting. Draw, measure, save.</p>
+            <p>Focused NSE charting. Draw, measure, sync.</p>
           </div>
         </div>
 
         <div className="header-actions">
+          <SyncBadge />
+
           <button
             type="button"
             className="wishlist-button"
@@ -323,7 +333,7 @@ export default function App() {
             : 'Simulated NSE candles for product testing. Not live market data and not investment advice.'}
         </span>
         <span className="footer-meta">
-          <span>Drawings save on this device</span>
+          <SyncFootNote />
           <span className="footer-separator">·</span>
           <a href="https://github.com/marketcalls/openalgo-charts" target="_blank" rel="noreferrer">
             Charts by OpenAlgo Charts (Apache-2.0)
