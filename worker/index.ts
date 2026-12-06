@@ -1,3 +1,4 @@
+import { handleSync, syncConfigured, SyncRoom } from './sync';
 import type { Env } from './types';
 import {
   UpstoxError,
@@ -7,6 +8,8 @@ import {
   handleSearch,
   jsonResponse,
 } from './upstox';
+
+export { SyncRoom };
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -18,6 +21,7 @@ export default {
           status: 'ok',
           service: 'rekha',
           tokenConfigured: Boolean(env.UPSTOX_ANALYTICS_TOKEN),
+          sync: syncConfigured(request, env),
         });
       }
 
@@ -35,6 +39,10 @@ export default {
 
       if (url.pathname === '/api/search') {
         return await handleSearch(request, env);
+      }
+
+      if (url.pathname === '/api/sync' || url.pathname.startsWith('/api/sync/')) {
+        return await handleSync(request, env);
       }
 
       if (url.pathname.startsWith('/api/')) {
