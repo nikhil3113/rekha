@@ -3,6 +3,7 @@ import {
   UpstoxError,
   handleBars,
   handleQuote,
+  handleQuotes,
   handleSearch,
   jsonResponse,
 } from './upstox';
@@ -26,6 +27,10 @@ export default {
 
       if (url.pathname === '/api/quote') {
         return await handleQuote(request, env);
+      }
+
+      if (url.pathname === '/api/quotes') {
+        return await handleQuotes(request, env);
       }
 
       if (url.pathname === '/api/search') {

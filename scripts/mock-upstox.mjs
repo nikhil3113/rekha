@@ -25,7 +25,12 @@ for (let index = 499; index >= 0; index -= 1) {
   ]);
 }
 
-let tick = bars.at(-1)[4];
+let quoteTick = 0;
+
+const QUOTE_BASES = new Map([
+  ['NSE_INDEX|Nifty 50', 24_350],
+  ['NSE_EQ|INE002A01018', 1_452],
+]);
 
 function send(response, body, status = 200) {
   response.writeHead(status, {
@@ -49,18 +54,26 @@ const server = http.createServer((request, response) => {
   }
 
   if (url.pathname === '/v3/market-quote/ltp') {
-    tick += 4;
+    quoteTick += 4;
+    const keys = (url.searchParams.get('instrument_key') ?? 'NSE_INDEX|Nifty 50')
+      .split(',')
+      .filter(Boolean);
+    const data = {};
+
+    for (const key of keys) {
+      const base = QUOTE_BASES.get(key) ?? 1_000;
+      data[key.replace('|', ':')] = {
+        last_price: Number((base + quoteTick).toFixed(2)),
+        instrument_token: key,
+        ltq: 75,
+        volume: 1_000_000,
+        cp: base - 20,
+      };
+    }
+
     send(response, {
       status: 'success',
-      data: {
-        'NSE_INDEX:Nifty 50': {
-          last_price: Number(tick.toFixed(2)),
-          instrument_token: 'NSE_INDEX|Nifty 50',
-          ltq: 75,
-          volume: 1_000_000,
-          cp: 24_300,
-        },
-      },
+      data,
     });
     return;
   }

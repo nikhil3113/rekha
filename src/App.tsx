@@ -4,6 +4,7 @@ import 'openalgo-charts/indicators';
 import { createWidget, type Widget } from 'openalgo-charts/widget';
 import { createFeed, type FeedSource } from './feed';
 import { ToolRail } from './ToolRail';
+import { createWishlist } from './wishlist';
 import './App.css';
 
 type InstallPromptEvent = Event & {
@@ -31,6 +32,33 @@ const DRAWING_TOOLS = [
   'arrow-up',
   'arrow-down',
 ] as const;
+
+/**
+ * The docked panel is the chart library's watchlist; the product calls it a
+ * wishlist. Only the nouns change, so the panel keeps its built-in copy,
+ * accessibility labels and behaviour.
+ */
+const WISHLIST_TEXT: Readonly<Record<string, string>> = {
+  'schema.ui.dock.watchlist': 'Wishlist',
+  'schema.ui.watchlist.title': 'Wishlist',
+  'schema.ui.watchlist.list': 'Wishlist',
+  'schema.ui.watchlist.defaultName': 'Wishlist',
+  'schema.ui.watchlist.newName': 'Wishlist {number}',
+  'schema.ui.watchlist.newList': 'New wishlist',
+  'schema.ui.watchlist.renameList': 'Rename wishlist',
+  'schema.ui.watchlist.deleteList': 'Delete wishlist',
+  'schema.ui.watchlist.empty.none': 'No wishlist yet. Add a stock to start one.',
+  'schema.ui.watchlist.empty.list': 'This wishlist is empty. Add the chart symbol or type one above.',
+  'schema.ui.watchlist.inList': 'Already in this wishlist',
+  'schema.ui.watchlist.duplicate': '{name} is already in this wishlist',
+  'schema.ui.watchlist.conflict':
+    'The wishlist changed in another session. The saved list is shown.',
+  'schema.ui.watchlist.loadFailed': 'Wishlist could not load: {error}',
+};
+
+function translateWishlist(key: string, fallback: string): string {
+  return WISHLIST_TEXT[key] ?? fallback;
+}
 
 function isStandalone(): boolean {
   if (typeof window === 'undefined') return false;
@@ -65,6 +93,20 @@ function BrandIcon() {
         strokeLinejoin="round"
       />
       <path d="M4 21h16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" opacity=".45" />
+    </svg>
+  );
+}
+
+function WishlistIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true">
+      <path
+        d="m12 3.6 2.7 5.5 6 .9-4.35 4.2 1.03 6-5.38-2.83-5.38 2.83 1.03-6L3.3 10l6-.9L12 3.6Z"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -104,11 +146,15 @@ export default function App() {
     let disposed = false;
     let created: Widget | null = null;
     let disposeFeed: () => void = () => undefined;
+    let disposeWishlist: () => void = () => undefined;
 
     try {
       const bundle = createFeed();
       disposeFeed = bundle.dispose;
       setFeedSource(bundle.source);
+
+      const wishlist = createWishlist();
+      disposeWishlist = wishlist.dispose;
 
       if (import.meta.env.DEV) {
         (window as Window & { __rekhaFeed?: DataFeed }).__rekhaFeed = bundle.feed;
@@ -133,6 +179,13 @@ export default function App() {
         bottombar: true,
         indicators: true,
         lookbackBars: 500,
+        translate: translateWishlist,
+        watchlist: {
+          store: wishlist.store,
+          quotes: bundle.quotes,
+          pollMs: 5000,
+          staleAfterMs: 60_000,
+        },
       });
       widgetRef.current = created;
       setWidget(created);
@@ -155,6 +208,7 @@ export default function App() {
     return () => {
       disposed = true;
       created?.destroy();
+      disposeWishlist();
       disposeFeed();
       widgetRef.current = null;
       setWidget(null);
@@ -196,6 +250,18 @@ export default function App() {
         </div>
 
         <div className="header-actions">
+          <button
+            type="button"
+            className="wishlist-button"
+            title="Wishlist"
+            aria-label="Open wishlist"
+            onClick={() => widget?.openWatchlist()}
+            disabled={!ready || !widget}
+          >
+            <WishlistIcon />
+            <span>Wishlist</span>
+          </button>
+
           {!installed && installPrompt ? (
             <button type="button" className="install-button" onClick={handleInstall}>
               <DownloadIcon />
