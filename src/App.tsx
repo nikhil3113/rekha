@@ -150,6 +150,7 @@ export default function App() {
     let drawingSync: DrawingsSync | null = null;
     let disposeFeed: () => void = () => undefined;
     let disposeWishlist: () => void = () => undefined;
+    let disposeAxisReset: () => void = () => undefined;
 
     try {
       const bundle = createFeed();
@@ -197,6 +198,20 @@ export default function App() {
       // no credentials; the widget owns the chart and its local drawings.
       (window as Window & { __rekha?: Widget }).__rekha = created;
 
+      // TradingView resets only the price axis on a double-click of that axis;
+      // the library's default double-click resets the time viewport too. Claim
+      // the gesture when it lands on a price axis and re-fit just that scale.
+      const chart = created.chart;
+      disposeAxisReset = chart.on('dblclick', (event) => {
+        if (event.handled) return;
+        const slot = chart
+          .priceAxisLayout(event.paneIndex)
+          .find((axis) => event.x >= axis.x && event.x < axis.x + axis.width);
+        if (!slot) return;
+        event.handled = true;
+        chart.setPriceAxisAutoFit(event.paneIndex, slot.scaleId, true);
+      });
+
       drawingSync = new DrawingsSync(created);
 
       created.ready
@@ -215,6 +230,7 @@ export default function App() {
     return () => {
       disposed = true;
       drawingSync?.stop();
+      disposeAxisReset();
       created?.destroy();
       disposeWishlist();
       disposeFeed();
