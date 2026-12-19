@@ -3,6 +3,7 @@ import { SessionCalendar, type DataFeed } from 'openalgo-charts';
 import 'openalgo-charts/indicators';
 import { createWidget, type Widget } from 'openalgo-charts/widget';
 import { AccountControl } from './AccountControl';
+import { createAxisTimeFormatter, formatAxisPrice } from './axisFormat';
 import { createFeed, type FeedSource } from './feed';
 import { SyncBadge, SyncFootNote } from './SyncBadge';
 import { DrawingsSync } from './sync/drawings';
@@ -151,6 +152,7 @@ export default function App() {
     let drawingSync: DrawingsSync | null = null;
     let disposeFeed: () => void = () => undefined;
     let disposeWishlist: () => void = () => undefined;
+    let disposeAxisReset: () => void = () => undefined;
 
     try {
       const bundle = createFeed();
@@ -173,6 +175,7 @@ export default function App() {
         theme: 'dark',
         locale: 'en-IN',
         timezone: 'Asia/Kolkata',
+        priceFormatter: formatAxisPrice,
         sessionCalendar: NSE_CALENDAR,
         persist: 'rekha',
         branding: false,
@@ -198,6 +201,25 @@ export default function App() {
       // no credentials; the widget owns the chart and its local drawings.
       (window as Window & { __rekha?: Widget }).__rekha = created;
 
+      const widget = created;
+      const chart = widget.chart;
+      chart.setTimeFormatter(
+        createAxisTimeFormatter(() => ({ chart, interval: widget.interval() })),
+      );
+
+      // TradingView resets only the price axis on a double-click of that axis;
+      // the library's default double-click resets the time viewport too. Claim
+      // the gesture when it lands on a price axis and re-fit just that scale.
+      disposeAxisReset = chart.on('dblclick', (event) => {
+        if (event.handled) return;
+        const slot = chart
+          .priceAxisLayout(event.paneIndex)
+          .find((axis) => event.x >= axis.x && event.x < axis.x + axis.width);
+        if (!slot) return;
+        event.handled = true;
+        chart.setPriceAxisAutoFit(event.paneIndex, slot.scaleId, true);
+      });
+
       drawingSync = new DrawingsSync(created);
 
       created.ready
@@ -216,6 +238,7 @@ export default function App() {
     return () => {
       disposed = true;
       drawingSync?.stop();
+      disposeAxisReset();
       created?.destroy();
       disposeWishlist();
       disposeFeed();
