@@ -21,6 +21,8 @@ import {
 } from '../worker/auth.ts';
 import { loginPageHtml } from '../worker/loginPage.ts';
 
+assert.ok(loginPageHtml({ configured: true, nonce: 'n' }).includes("window.location.replace('/api/login')"));
+
 const bytes = new Uint8Array([0, 1, 2, 251, 252, 253, 254, 255, 62, 63]);
 assert.deepEqual(Array.from(fromBase64Url(toBase64Url(bytes))), Array.from(bytes));
 

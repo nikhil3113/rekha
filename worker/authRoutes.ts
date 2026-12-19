@@ -299,18 +299,7 @@ function nonce(): string {
   return hex;
 }
 
-export async function handleLoginPage(
-  request: Request,
-  env: Env,
-): Promise<Response> {
-  const identity = await resolveAuth(request, env);
-  if (identity) {
-    return new Response(null, {
-      status: 302,
-      headers: { Location: '/', 'Cache-Control': 'no-store' },
-    });
-  }
-
+function loginPageResponse(request: Request, env: Env): Response {
   const value = nonce();
   const html = loginPageHtml({
     configured: authConfigured(env),
@@ -329,6 +318,52 @@ export async function handleLoginPage(
 
   return new Response(request.method === 'HEAD' ? null : html, {
     status: 200,
+    headers,
+  });
+}
+
+export async function handleLoginPage(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const identity = await resolveAuth(request, env);
+  if (identity) {
+    return new Response(null, {
+      status: 302,
+      headers: { Location: '/', 'Cache-Control': 'no-store' },
+    });
+  }
+
+  return loginPageResponse(request, env);
+}
+
+/**
+ * Entry point under `/api` so a service worker from a build predating the
+ * login gate (which intercepted every navigation except `/api/*`) passes
+ * through to the Worker. Unauthenticated requests get the login page; after
+ * login the authenticated request gets the current app shell directly. The
+ * client then refreshes `/sw.js` and normalizes the URL back to `/` once the
+ * new worker controls the page.
+ */
+export async function handleLoginAppEntry(
+  request: Request,
+  env: Env,
+): Promise<Response> {
+  const identity = await resolveAuth(request, env);
+  if (!identity) return loginPageResponse(request, env);
+
+  const url = new URL(request.url);
+  const appRequest = new Request(new URL('/', url).toString(), {
+    method: request.method,
+    headers: { Accept: 'text/html' },
+  });
+  const response = await env.ASSETS.fetch(appRequest);
+  const headers = new Headers(response.headers);
+  headers.set('Cache-Control', 'no-store');
+
+  return new Response(request.method === 'HEAD' ? null : response.body, {
+    status: response.status,
+    statusText: response.statusText,
     headers,
   });
 }

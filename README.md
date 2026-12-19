@@ -203,14 +203,17 @@ the app in a private browser window.
 
 What this does:
 
-- `/login` is the only page an unauthenticated browser sees. The app shell,
-  assets, Upstox endpoints and sync APIs all require the session cookie.
+- `/login` and `/api/login` are the only pages an unauthenticated browser
+  sees. The app shell, assets, Upstox endpoints and sync APIs all require the
+  session cookie. `/api/login` also serves the app shell once signed in, so a
+  stale pre-login service worker (which skips `/api/*` navigations) cannot trap
+  the browser on the old cached shell.
 - The session is an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` over
   HTTPS), signed with HMAC-SHA256 and valid for 30 days. It renews while you use
   the app.
 - Wrong passwords are throttled per IP: 10 failures within 15 minutes lock that
   IP for 15 minutes.
-- **Sign out** in the app header clears the cookie. Rotating `AUTH_SECRET` signs
+- **Log out** in the app header clears the cookie. Rotating `AUTH_SECRET` signs
   out every device.
 - The login form works inside an installed PWA; there is no Cloudflare Access
   redirect to lose in standalone mode.
@@ -296,6 +299,7 @@ deployment private as described below.
 Rekha PWA (Cloudflare Workers Static Assets)
   │
   ├─ GET /login        → self-contained sign-in page (public)
+  ├─ GET /api/login    → sign-in page, or app shell once signed in (upgrade-safe entry)
   ├─ /api/auth/*       → owner password login / logout / session probe
   ├─ GET /api/bars     → Upstox historical + intraday candles (session required)
   ├─ GET /api/quote    → Upstox LTP V3 (session required)
@@ -305,7 +309,7 @@ Rekha PWA (Cloudflare Workers Static Assets)
   └─ GET /api/health   → Worker status (public)
 
 Cloudflare Worker
-  ├─ /login + session cookie gate for the app shell and /api/*
+  ├─ /login, /api/login + session cookie gate for the app shell and /api/*
   ├─ Upstox API (Analytics Token in a Worker secret)
   ├─ LoginThrottle Durable Object (SQLite; failed-login counters)
   └─ SyncRoom Durable Object (SQLite; one per signed-in identity)
@@ -325,7 +329,7 @@ PWA
 - **`worker/auth.ts`** — PBKDF2-SHA256 password verification, HMAC session
   cookie signing/checking, and identity resolution (session or local dev).
 - **`worker/authRoutes.ts`** — `/api/auth/login`, `/logout`, `/session`
-  handlers, `/login` response and login throttle calls.
+  handlers, `/login` and `/api/login` responses and login throttle calls.
 - **`worker/loginPage.ts`** — self-contained sign-in page HTML/CSS/JS served
   by the Worker.
 - **`worker/throttle.ts`** — `LoginThrottle` Durable Object: per-IP failure
@@ -355,7 +359,12 @@ PWA
 - **`wrangler.jsonc`** — Worker + static assets + the `SyncRoom` and
   `LoginThrottle` Durable Object migrations.
 - **`src/AccountControl.tsx`** — session probe that redirects expired/cached
-  sessions to `/login` and the header **Sign out** button.
+  sessions to `/api/login` and the header **Log out** button.
+- **`src/serviceWorkerEntry.ts`** — after signing in through `/api/login`,
+  refreshes the service worker and moves the URL back to `/` once the current
+  worker controls the page.
+- **`public/sw-extra.js`** — tiny message handler in the generated service
+  worker used by the entry check.
 
 ## Upstox API notes
 
@@ -444,7 +453,13 @@ Use `?poll=1` to force polling outside market hours in tests.
   `AUTH_SECRET` to sign out existing sessions).
 - An installed PWA caches the app shell for offline use. After logout or session
   expiry while online, the cached shell can appear briefly before the session
-  probe redirects to `/login`; API requests are rejected with `401` meanwhile.
+  probe redirects to `/api/login`; API requests are rejected with `401`
+  meanwhile.
+- A browser or installed PWA still running the service worker from before the
+  login gate would otherwise serve the old cached shell for `/` and `/login`.
+  Open `/api/login` once and sign in: that path bypasses the old worker,
+  installs the current service worker through the authenticated session, and
+  moves back to `/`. Clearing site data once also works.
 - Sync merges by document, not by individual drawing edit. Two people using
   the same owner login would share one workspace by design.
 - A wishlist list deleted on one device while another adds symbols to it can

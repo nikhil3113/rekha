@@ -40,7 +40,7 @@ export function AccountControl() {
       setSession(next);
 
       if (next.authConfigured && !next.authenticated) {
-        window.location.replace('/login');
+        window.location.replace('/api/login');
       }
     } catch {
       // Offline or the Worker is unreachable: keep working locally.
@@ -75,7 +75,7 @@ export function AccountControl() {
         body: '{}',
       });
       if (response.ok) {
-        window.location.replace('/login');
+        window.location.replace('/api/login');
         return;
       }
     } catch {
@@ -90,9 +90,9 @@ export function AccountControl() {
       className="signout-button"
       onClick={() => void signOut()}
       disabled={busy}
-      title={session.user ? `Signed in as ${session.user}` : 'Sign out'}
+      title={session.user ? `Signed in as ${session.user}` : 'Log out'}
     >
-      {busy ? 'Signing out…' : 'Sign out'}
+      {busy ? 'Logging out…' : 'Log out'}
     </button>
   );
 }

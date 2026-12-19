@@ -71,18 +71,22 @@ assert.equal(health.sync, true);
     redirect: 'manual',
   });
   assert.equal(page.status, 302);
-  assert.equal(page.headers.get('location'), '/login');
+  assert.equal(page.headers.get('location'), '/api/login');
 }
 
-// Login page itself is public, standalone and not cached.
-{
-  const response = await fetch(`${base}/login`);
+// Login page itself is public, standalone and not cached, including the
+// /api/login entry that old service workers let through.
+for (const path of ['/login', '/api/login']) {
+  const response = await fetch(`${base}${path}`, {
+    headers: { Accept: 'text/html' },
+  });
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type') ?? '', /text\/html/);
   assert.match(response.headers.get('cache-control') ?? '', /no-store/);
   const html = await response.text();
   assert.match(html, /id="login-form"/);
   assert.match(html, /type="password"/);
+  assert.ok(html.includes("window.location.replace('/api/login')"));
   assert.equal(html.includes('Cloudflare Access'), false);
   const csp = response.headers.get('content-security-policy') ?? '';
   assert.match(csp, /script-src 'nonce-[0-9a-f]+'/);
@@ -203,6 +207,14 @@ let cookie;
   });
   assert.equal(loginWhileSignedIn.status, 302);
   assert.equal(loginWhileSignedIn.headers.get('location'), '/');
+
+  const appEntry = await fetch(`${base}/api/login`, {
+    headers: { Accept: 'text/html', Cookie: cookie },
+  });
+  assert.equal(appEntry.status, 200);
+  assert.match(appEntry.headers.get('content-type') ?? '', /text\/html/);
+  assert.match(appEntry.headers.get('cache-control') ?? '', /no-store/);
+  assert.match(await appEntry.text(), /id="root"/);
 }
 
 // Forged cookie is rejected.

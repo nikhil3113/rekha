@@ -219,7 +219,7 @@ export function loginPageHtml({ configured, nonce }: LoginPageOptions): string {
       }
 
       if (response.ok) {
-        window.location.replace('/');
+        window.location.replace('/api/login');
         return;
       }
 

@@ -1,5 +1,9 @@
 import { authConfigured, resolveAuth } from './auth';
-import { handleAuth, handleLoginPage } from './authRoutes';
+import {
+  handleAuth,
+  handleLoginAppEntry,
+  handleLoginPage,
+} from './authRoutes';
 import { handleSync, syncConfigured, SyncRoom } from './sync';
 import { LoginThrottle } from './throttle';
 import type { Env } from './types';
@@ -49,6 +53,21 @@ export default {
         return await handleLoginPage(request, env);
       }
 
+      // Login entry and post-login app entry live under /api so a stale
+      // pre-login service worker (whose navigation fallback skips /api/*)
+      // cannot trap the browser on an old cached app shell.
+      if (url.pathname === '/api/login' || url.pathname === '/api/login/') {
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+          return jsonResponse(
+            { status: 'error', message: 'Method not allowed' },
+            405,
+            'no-store',
+            { Allow: 'GET, HEAD' },
+          );
+        }
+        return await handleLoginAppEntry(request, env);
+      }
+
       // Everything below this line, including the app shell and every data
       // API, requires a valid own-login session (or a local dev bypass).
       const identity = await resolveAuth(request, env);
@@ -67,7 +86,7 @@ export default {
         if (wantsHtml(request)) {
           return new Response(null, {
             status: 302,
-            headers: { Location: '/login', 'Cache-Control': 'no-store' },
+            headers: { Location: '/api/login', 'Cache-Control': 'no-store' },
           });
         }
 
