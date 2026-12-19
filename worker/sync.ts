@@ -1,11 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import {
-  accessIdentity,
-  clearAccessKeyCache,
-  getAccessKeys,
-  normalizeIssuer,
-  verifyAccessJwt,
-} from './access';
+import { authConfigured, devBypassAvailable, resolveAuth } from './auth';
 import { jsonResponse } from './upstox';
 import type { Env } from './types';
 
@@ -13,8 +7,8 @@ import type { Env } from './types';
  * Cross-device drawings and wishlist sync.
  *
  * One Durable Object per signed-in person keeps every document in SQLite.
- * The worker in front of it only decides who is asking, from the Cloudflare
- * Access identity; the object itself never sees another person's data.
+ * The worker in front of it only decides who is asking, from the own-login
+ * session identity; the object itself never sees another person's data.
  */
 
 const MAX_KEY_LENGTH = 300;
@@ -327,72 +321,18 @@ export class SyncRoom extends DurableObject<Env> {
   }
 }
 
-function isLocalHost(hostname: string): boolean {
-  return (
-    hostname === 'localhost' ||
-    hostname === '127.0.0.1' ||
-    hostname === '[::1]' ||
-    hostname === '0.0.0.0' ||
-    hostname.endsWith('.localhost')
-  );
-}
-
-/**
- * The identity sync belongs to, or null when this deployment cannot offer it.
- * Production identity comes from Cloudflare Access; a local `wrangler dev` has
- * no Access layer, so `SYNC_DEV_USER` supplies one.
- */
 /** Whether this deployment has enough configuration to attempt sync. */
 export function syncConfigured(request: Request, env: Env): boolean {
   const url = new URL(request.url);
-  const devUser = env.SYNC_DEV_USER?.trim();
-  if (isLocalHost(url.hostname)) return true;
-  if (url.protocol === 'http:' && devUser) return true;
-  return Boolean(env.ACCESS_TEAM_DOMAIN?.trim() && env.ACCESS_AUDIENCE?.trim());
+  return authConfigured(env) || devBypassAvailable(url, env);
 }
 
 export async function resolveSyncUser(
   request: Request,
   env: Env,
 ): Promise<string | null> {
-  const url = new URL(request.url);
-  const devUser = env.SYNC_DEV_USER?.trim().toLowerCase();
-
-  // Wrangler rewrites a local request to the configured route, so the host
-  // alone cannot tell dev from production. `SYNC_DEV_USER` belongs in
-  // .dev.vars (local only); it is never set on the deployed Worker.
-  if (isLocalHost(url.hostname)) return devUser || 'local-dev';
-  if (url.protocol === 'http:' && devUser) return devUser;
-
-  const teamDomain = env.ACCESS_TEAM_DOMAIN?.trim();
-  const audience = env.ACCESS_AUDIENCE?.trim();
-  if (!teamDomain || !audience) return null;
-
-  const token = request.headers.get('cf-access-jwt-assertion');
-  if (!token) return null;
-
-  const issuer = normalizeIssuer(teamDomain);
-
-  try {
-    let claims = await verifyAccessJwt(token, await getAccessKeys(issuer), {
-      audience,
-      issuer,
-    });
-
-    if (!claims) {
-      // A key may have rotated since the cached set was fetched. Refresh once.
-      clearAccessKeyCache();
-      claims = await verifyAccessJwt(token, await getAccessKeys(issuer), {
-        audience,
-        issuer,
-      });
-    }
-
-    return claims ? accessIdentity(claims) : null;
-  } catch (error) {
-    console.warn('Access JWT verification failed', error);
-    return null;
-  }
+  const identity = await resolveAuth(request, env);
+  return identity ? identity.user : null;
 }
 
 /** The public sync entrance. */
@@ -408,7 +348,7 @@ export async function handleSync(
         status: 'error',
         code: 'sync_unauthorized',
         message:
-          'Sync needs a Cloudflare Access sign-in. The chart remains available locally.',
+          'Sign in to sync drawings and wishlist. The chart remains available locally.',
       },
       401,
     );

@@ -63,7 +63,7 @@ function endpoint(path: string): string {
 
 /**
  * Ask the Worker whether this deployment has a sync identity. The health
- * route is cheap and works without Access, so an unprotected local preview
+ * route is cheap and works without a session, so an unprotected local preview
  * shows "Local only" instead of logging a 401 on every open.
  */
 export async function getSyncAvailability(): Promise<SyncAvailability> {

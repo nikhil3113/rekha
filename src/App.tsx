@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { SessionCalendar, type DataFeed } from 'openalgo-charts';
 import 'openalgo-charts/indicators';
 import { createWidget, type Widget } from 'openalgo-charts/widget';
+import { AccountControl } from './AccountControl';
 import { createFeed, type FeedSource } from './feed';
 import { SyncBadge, SyncFootNote } from './SyncBadge';
 import { DrawingsSync } from './sync/drawings';
@@ -259,6 +260,7 @@ export default function App() {
 
         <div className="header-actions">
           <SyncBadge />
+          <AccountControl />
 
           <button
             type="button"

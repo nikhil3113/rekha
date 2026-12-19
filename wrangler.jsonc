@@ -10,12 +10,21 @@
     "run_worker_first": true
   },
   "durable_objects": {
-    "bindings": [{ "name": "SYNC", "class_name": "SyncRoom" }]
+    "bindings": [
+      { "name": "SYNC", "class_name": "SyncRoom" },
+      { "name": "AUTH_GUARD", "class_name": "LoginThrottle" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SyncRoom"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SyncRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["LoginThrottle"] }
+  ],
   "previews": {
     "durable_objects": {
-      "bindings": [{ "name": "SYNC", "class_name": "SyncRoom" }]
+      "bindings": [
+        { "name": "SYNC", "class_name": "SyncRoom" },
+        { "name": "AUTH_GUARD", "class_name": "LoginThrottle" }
+      ]
     }
   },
   "routes": [{ "pattern": "rekha.nikchavan.dev", "custom_domain": true }],
