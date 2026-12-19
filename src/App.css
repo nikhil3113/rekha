@@ -204,6 +204,41 @@ button {
   color: var(--muted);
 }
 
+.signout-button {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 650;
+  line-height: 1;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.02);
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    border-color 120ms ease,
+    background 120ms ease;
+}
+
+.signout-button:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--border-soft);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.signout-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.signout-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
 @keyframes sync-pulse {
   50% {
     opacity: 0.3;
@@ -633,6 +668,11 @@ button {
 
   .sync-pill {
     padding: 4px 7px;
+  }
+
+  .signout-button {
+    padding: 4px 7px;
+    font-size: 9px;
   }
 
   .offline-pill {

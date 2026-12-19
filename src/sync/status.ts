@@ -48,7 +48,7 @@ export function noteSyncFailure(error: unknown): void {
   if (error instanceof Error && error.name === 'SyncUnavailableError') {
     setSyncState(
       'unavailable',
-      error.message || 'Sign in through Cloudflare Access to sync across devices',
+      error.message || 'Sign in to sync across devices',
     );
     return;
   }

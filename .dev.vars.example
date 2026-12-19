@@ -1,16 +1,22 @@
 # Local Cloudflare Worker secrets. Copy to .dev.vars (gitignored).
 UPSTOX_ANALYTICS_TOKEN=your_upstox_analytics_token
 
-# Local-only sync identity. Wrangler serves a dev request under the deployed
-# route, so this is what tells the Worker the request is local. Never set it on
-# the deployed Worker: production identity comes from Cloudflare Access.
+# Local-only identity used when AUTH_PASSWORD_HASH/AUTH_SECRET are absent.
+# Wrangler serves a dev request under the deployed route, so this is what tells
+# the Worker the request is local. Never set it on the deployed Worker: there
+# the own-login session cookie provides identity.
 SYNC_DEV_USER=local-dev
 
-# Production sync verifies the Cloudflare Access JWT. Set these on the deployed
-# Worker under Settings > Variables and Secrets (not here, unless testing the
-# JWT path locally).
-# ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com
-# ACCESS_AUDIENCE=your_access_application_aud_tag
+# Own login (production). Generate a password hash and signing secret with:
+#   node scripts/create-auth-secrets.mjs
+# Set them on the deployed Worker with `npx wrangler secret put ...`.
+# Uncomment both locally (with a real hash) to test the login page in dev;
+# leave them commented to keep the local dev bypass active.
+# AUTH_PASSWORD_HASH=pbkdf2-sha256$100000$...
+# AUTH_SECRET=replace_with_a_long_random_secret
+# Optional: set to the email your old Cloudflare Access app used if you want
+# existing synced drawings and wishlist to stay visible.
+# AUTH_OWNER=you@example.com
 
 # Optional override for local mock testing:
 # UPSTOX_BASE_URL=http://127.0.0.1:5050

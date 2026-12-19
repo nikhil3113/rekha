@@ -484,12 +484,14 @@ export function jsonResponse(
   body: unknown,
   status = 200,
   cacheControl = 'no-store',
+  extraHeaders?: HeadersInit,
 ): Response {
+  const headers = new Headers(extraHeaders);
+  headers.set('Content-Type', 'application/json; charset=utf-8');
+  headers.set('Cache-Control', cacheControl);
+
   return new Response(JSON.stringify(body), {
     status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': cacheControl,
-    },
+    headers,
   });
 }

@@ -14,8 +14,8 @@ Arrow Mark Up and Arrow Mark Down.**
   offline use.
 - A wishlist of stocks with live prices, one-tap charting and local persistence.
 - Drawings and wishlists sync across devices through a Cloudflare Durable
-  Object when the app is behind Cloudflare Access. Offline edits stay local and
-  merge when the device reconnects.
+  Object when you are signed in. Offline edits stay local and merge when the
+  device reconnects.
 - NSE symbols and 5m / 15m / 1h / 1D / 1W intervals.
 - Symbol search, chart types and the OpenAlgo Charts indicator library.
 - Mobile layout with the packaged Draw sheet; desktop with a focused custom rail.
@@ -94,11 +94,13 @@ UPSTOX_ANALYTICS_TOKEN=your_token_here
 SYNC_DEV_USER=local-dev
 ```
 
-`SYNC_DEV_USER` is a local-only identity for the sync Worker. Wrangler serves
-local requests under the deployed route, so this variable is what tells the
-Worker the request is a development one. Never set it on the deployed Worker;
-production identity comes from Cloudflare Access. Restart `npm run dev:worker`
-after changing `.dev.vars`.
+`SYNC_DEV_USER` is a local-only identity used while no login secrets are
+configured. Wrangler serves local requests under the deployed route, so this
+variable is what tells the Worker the request is a development one. Never set
+it on the deployed Worker; production identity comes from the own-login session
+cookie. Setting `AUTH_PASSWORD_HASH` and `AUTH_SECRET` in `.dev.vars` turns the
+real login on locally too. Restart `npm run dev:worker` after changing
+`.dev.vars`.
 
 Do not commit `.dev.vars`; it is gitignored.
 
@@ -148,18 +150,30 @@ Prerequisites:
   active.
 - `npx wrangler login` completed in an interactive terminal.
 
+Generate the login secrets (asks for a password twice, or reads
+`REKHA_PASSWORD`):
+
+```bash
+node scripts/create-auth-secrets.mjs
+# prints AUTH_PASSWORD_HASH=... and AUTH_SECRET=...
+```
+
 Deploy:
 
 ```bash
 npm run build
 npx wrangler secret put UPSTOX_ANALYTICS_TOKEN
-npx wrangler secret put ACCESS_TEAM_DOMAIN
-npx wrangler secret put ACCESS_AUDIENCE
+npx wrangler secret put AUTH_PASSWORD_HASH
+npx wrangler secret put AUTH_SECRET
+# optional: npx wrangler secret put AUTH_OWNER
 npm run deploy
 ```
 
-`ACCESS_TEAM_DOMAIN` and `ACCESS_AUDIENCE` can also be set in the dashboard
-under **Settings → Variables and Secrets** after the Access application exists.
+The login values can also be set in the dashboard under **Settings → Variables
+and Secrets**. `AUTH_PASSWORD_HASH` and `AUTH_SECRET` are required: until both
+exist the deployed app stays locked on the sign-in page. `AUTH_OWNER` is
+optional (default `owner`); set it to the email the old Cloudflare Access
+application used if you want existing synced documents to stay visible.
 
 `wrangler.jsonc` serves the PWA from `./dist`, routes `/api/*` to the Worker and
 uses the SPA fallback for client-side routes. It also binds the custom domain:
@@ -173,27 +187,37 @@ route creates the DNS record and certificate automatically. `workers.dev` is
 disabled by default once a route is present, so the only public entry point is
 `rekha.nikchavan.dev`.
 
-`wrangler.jsonc` also declares the `SyncRoom` Durable Object migration, so the
-same deploy creates the sync namespace. No separate D1 or KV resource is
-needed. Sync remains off until the Access JWT values are configured.
+`wrangler.jsonc` also declares the `SyncRoom` and `LoginThrottle` Durable
+Object migrations, so the same deploy creates both namespaces. No separate D1
+or KV resource is needed.
 
-### 5. Protect it with Cloudflare Access
+### 5. Sign in with the owner password
 
 Upstox’s API policy allows market data for **your own private use only**. Do not
-make this deployment public.
+make this deployment public; the owner password is the only gate, so use a
+strong, unique passphrase.
 
-In Cloudflare Zero Trust:
+The Worker itself gates the app shell and every `/api/*` route; Cloudflare
+Access is not used. Set the two login secrets from step 4, redeploy, and open
+the app in a private browser window.
 
-1. **Access → Applications → Add an application → Self-hosted**.
-2. Application domain: `rekha.nikchavan.dev`.
-3. Policy: **Allow** and add your email.
-4. Save and test in a private browser window.
-5. Copy the **Application Audience (AUD) Tag** from the application overview,
-   then set `ACCESS_AUDIENCE` and `ACCESS_TEAM_DOMAIN` on the Worker. Restart or
-   redeploy so the sync health check picks them up.
+What this does:
 
-Test the installed PWA as well; Cloudflare Access login inside a standalone PWA
-can be awkward on some phones.
+- `/login` is the only page an unauthenticated browser sees. The app shell,
+  assets, Upstox endpoints and sync APIs all require the session cookie.
+- The session is an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` over
+  HTTPS), signed with HMAC-SHA256 and valid for 30 days. It renews while you use
+  the app.
+- Wrong passwords are throttled per IP: 10 failures within 15 minutes lock that
+  IP for 15 minutes.
+- **Sign out** in the app header clears the cookie. Rotating `AUTH_SECRET` signs
+  out every device.
+- The login form works inside an installed PWA; there is no Cloudflare Access
+  redirect to lose in standalone mode.
+- Remove the old Cloudflare Access application in **Zero Trust → Access →
+  Applications** so visitors reach the Worker's own login directly. The Worker
+  no longer reads `Cf-Access-Jwt-Assertion`, `ACCESS_TEAM_DOMAIN` or
+  `ACCESS_AUDIENCE`.
 
 ## Sync drawings and wishlist
 
@@ -216,32 +240,40 @@ conflict, merges, and retries. No D1 or KV resource needs to be created;
 
 ### Identity
 
-Production identity comes from **Cloudflare Access**. The Worker verifies the
-`Cf-Access-Jwt-Assertion` header itself: RS256 signature against the team’s
-published Access keys, plus the application audience, issuer and token
-lifetime. It does not trust the email or client-id headers on their own.
+Production identity comes from the **own-login session cookie**. The Worker
+verifies its HMAC-SHA256 signature and lifetime, and checks that its subject
+matches `AUTH_OWNER` (default `owner`). It does not trust any email or client
+headers on their own.
 
 Set these on the deployed Worker under **Settings → Variables and Secrets**:
 
 ```dotenv
-ACCESS_TEAM_DOMAIN=yourteam.cloudflareaccess.com
-ACCESS_AUDIENCE=your_access_application_aud_tag
+AUTH_PASSWORD_HASH=pbkdf2-sha256$100000$...$...
+AUTH_SECRET=your_random_signing_secret
+# Optional: keep the workspace from the old Cloudflare Access login:
+AUTH_OWNER=you@example.com
 ```
 
-- The AUD tag is on the Access application’s **Overview** page.
-- The team domain is the `*.cloudflareaccess.com` domain shown in Zero Trust
-  settings, for example `yourteam.cloudflareaccess.com`.
-- Without both values, sync stays off and the header shows **Local only**.
-  The chart and wishlist keep working locally.
-
-Both devices must sign in to Access as the same person. An invalid or missing
-token returns `401`. Service-token logins are keyed by the JWT’s
-`common_name`.
-
-For local development, `SYNC_DEV_USER=local-dev` in `.dev.vars` supplies the
-identity and skips JWT verification. Wrangler serves a local request under the
-deployed hostname, so the host alone cannot distinguish dev from production.
-Never set `SYNC_DEV_USER` on the deployed Worker.
+- Generate the password hash and signing secret with
+  `node scripts/create-auth-secrets.mjs`; it requires a password of at least
+  12 characters.
+- `AUTH_OWNER` names the person’s Durable Object. Set it to the lowercased
+  email the old Access application used to keep existing synced drawings and
+  wishlist; otherwise everything starts in the `owner` workspace.
+- PBKDF2 verification runs inside the `LoginThrottle` Durable Object, whose
+  invocations have the Durable Objects CPU budget (30 s default) rather than
+  the Workers Free plan's 10 ms per-request CPU limit. The outer Worker only
+  does JSON parsing, throttling dispatch and cheap HMAC session signing.
+- Without both `AUTH_PASSWORD_HASH` and `AUTH_SECRET`, production stays locked:
+  the login page reports that sign-in is not configured and `/api/health`
+  returns `authConfigured: false`. Sync stays off too.
+- For local development, when those two secrets are absent from `.dev.vars`,
+  local requests run as `SYNC_DEV_USER` (or `local-dev`). Adding the auth
+  secrets locally enforces the real login page. Never set `SYNC_DEV_USER` on
+  the deployed Worker.
+- An invalid or missing session returns `401`. Sessions are stateless; changing
+  `AUTH_SECRET` revokes every session. There is no email password-reset flow:
+  rerun the secret generator and update the Worker secrets.
 
 ### Conflict behavior
 
@@ -253,26 +285,30 @@ occasional event, not an error state.
 
 ### Privacy
 
-Documents are stored per Access identity in the Durable Object. They are not
-end-to-end encrypted, so they are readable by the Cloudflare account that runs
-the Worker, just like the Upstox token and Worker logs. Keep the deployment
-private as described below.
+Documents are stored per signed-in owner identity in the Durable Object. They
+are not end-to-end encrypted, so they are readable by the Cloudflare account
+that runs the Worker, just like the Upstox token and Worker logs. Keep the
+deployment private as described below.
 
 ## Architecture
 
 ```text
 Rekha PWA (Cloudflare Workers Static Assets)
   │
-  ├─ GET /api/bars     → Upstox historical + intraday candles
-  ├─ GET /api/quote    → Upstox LTP V3
-  ├─ GET /api/quotes   → Upstox LTP V3 for wishlist rows
-  ├─ GET /api/search   → Upstox instrument search
-  ├─ /api/sync/*       → per-person drawings + wishlist mirror
-  └─ GET /api/health   → Worker status
+  ├─ GET /login        → self-contained sign-in page (public)
+  ├─ /api/auth/*       → owner password login / logout / session probe
+  ├─ GET /api/bars     → Upstox historical + intraday candles (session required)
+  ├─ GET /api/quote    → Upstox LTP V3 (session required)
+  ├─ GET /api/quotes   → Upstox LTP V3 for wishlist rows (session required)
+  ├─ GET /api/search   → Upstox instrument search (session required)
+  ├─ /api/sync/*       → per-person drawings + wishlist mirror (session required)
+  └─ GET /api/health   → Worker status (public)
 
 Cloudflare Worker
+  ├─ /login + session cookie gate for the app shell and /api/*
   ├─ Upstox API (Analytics Token in a Worker secret)
-  └─ SyncRoom Durable Object (SQLite; one per Access identity)
+  ├─ LoginThrottle Durable Object (SQLite; failed-login counters)
+  └─ SyncRoom Durable Object (SQLite; one per signed-in identity)
 
 PWA
   ├─ UpstoxFeed implements DataFeed:
@@ -284,10 +320,18 @@ PWA
   └─ SyncedWatchlistStore wraps the wishlist repository over IndexedDB
 ```
 
-- **`worker/index.ts`** — Worker routes and static asset fallback.
-- **`worker/access.ts`** — verifies the Cloudflare Access application JWT
-  against the team’s published keys, audience and issuer.
-- **`worker/sync.ts`** — Access identity, `SyncRoom` Durable Object and the
+- **`worker/index.ts`** — Worker routes, own-login gate and static asset
+  fallback.
+- **`worker/auth.ts`** — PBKDF2-SHA256 password verification, HMAC session
+  cookie signing/checking, and identity resolution (session or local dev).
+- **`worker/authRoutes.ts`** — `/api/auth/login`, `/logout`, `/session`
+  handlers, `/login` response and login throttle calls.
+- **`worker/loginPage.ts`** — self-contained sign-in page HTML/CSS/JS served
+  by the Worker.
+- **`worker/throttle.ts`** — `LoginThrottle` Durable Object: per-IP failure
+  counters, login lockout and PBKDF2 password verification off the outer
+  Worker's 10 ms Free-plan CPU budget.
+- **`worker/sync.ts`** — signed-in identity, `SyncRoom` Durable Object and the
   revision-checked `/api/sync` routes.
 - **`worker/upstox.ts`** — Upstox REST adapter:
   - historical V3 + intraday V3
@@ -308,8 +352,10 @@ PWA
   hydrates and merges the same wishlist across devices.
 - **`vite.config.ts`** — dev/preview proxy `/api` → `127.0.0.1:8787`;
   service worker uses `NetworkOnly` for `/api/`.
-- **`wrangler.jsonc`** — Worker + static assets + the `SyncRoom` Durable
-  Object migration.
+- **`wrangler.jsonc`** — Worker + static assets + the `SyncRoom` and
+  `LoginThrottle` Durable Object migrations.
+- **`src/AccountControl.tsx`** — session probe that redirects expired/cached
+  sessions to `/login` and the header **Sign out** button.
 
 ## Upstox API notes
 
@@ -336,10 +382,12 @@ node scripts/test-wishlist.mjs     # add, quote, chart and persist wishlist rows
 node scripts/test-sync.mjs         # desktop ↔ mobile drawings and wishlist
 node scripts/test-sync-merge.mjs   # offline edits on two devices merge, not overwrite
 node scripts/test-sync-wishlist.mjs # offline retry and in-flight push queue
-node scripts/test-access-jwt.mjs   # Access JWT signature, audience, expiry and service tokens
+node scripts/test-auth.mjs        # password hash, session cookie, gate and login page
+node scripts/test-login-http.mjs  # login/logout/session/rate-limit HTTP flow
 ```
 
-The sync tests need the built app and a local Worker with the sync identity:
+The sync tests need the built app and a local Worker with the sync identity
+(login secrets absent from `.dev.vars`, so the local dev bypass applies):
 
 ```bash
 npm run build
@@ -351,8 +399,13 @@ node scripts/test-sync-wishlist.mjs
 ```
 
 The sync scripts clear the local sync identity's documents first, then use
-isolated browser contexts as separate devices. `test-access-jwt.mjs` runs
-without a server.
+isolated browser contexts as separate devices. `test-auth.mjs` runs without a
+server. `test-login-http.mjs` needs a local Worker with login secrets configured
+and running (for example on port 8790). By default it expects
+`REKHA_URL=http://127.0.0.1:8790`, `REKHA_TEST_OWNER=owner`, and a hash of the
+passphrase `correct horse battery staple`; point `REKHA_URL`,
+`REKHA_TEST_PASSWORD` and `REKHA_TEST_OWNER` at that Worker if you use other
+values.
 
 Upstox full-stack test with a mock Upstox API:
 
@@ -383,12 +436,17 @@ Use `?poll=1` to force polling outside market hours in tests.
 - Private use only. Do not share the deployment or use it for a public service
   without an authorised data licence.
 - No order placement. This is a charting tool.
-- Sync needs Cloudflare Access and the `ACCESS_TEAM_DOMAIN` /
-  `ACCESS_AUDIENCE` Worker variables; without them the app remains local-only.
-  A standalone PWA can occasionally lose the Access session on some phones;
-  open the app in a browser to sign in again.
+- Sync is tied to the single owner login; there is no multi-user support or
+  public signup, and every device with the owner password shares one workspace
+  by design. Rotating `AUTH_SECRET` signs out every device.
+- There is no email password-reset flow. To change the owner password, rerun
+  `node scripts/create-auth-secrets.mjs` and update `AUTH_PASSWORD_HASH` (and
+  `AUTH_SECRET` to sign out existing sessions).
+- An installed PWA caches the app shell for offline use. After logout or session
+  expiry while online, the cached shell can appear briefly before the session
+  probe redirects to `/login`; API requests are rejected with `401` meanwhile.
 - Sync merges by document, not by individual drawing edit. Two people using
-  the same Access identity would share one workspace by design.
+  the same owner login would share one workspace by design.
 - A wishlist list deleted on one device while another adds symbols to it can
   reappear after the merge; entries are preserved rather than guessed away.
 - Daily/weekly forming bars are approximated from quotes; add intraday
