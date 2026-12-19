@@ -4,6 +4,12 @@ import 'openalgo-charts/indicators';
 import { createWidget, type Widget } from 'openalgo-charts/widget';
 import { AccountControl } from './AccountControl';
 import { createAxisTimeFormatter, formatAxisPrice } from './axisFormat';
+import {
+  CHART_INTERVALS,
+  CHART_PERSIST_NAMESPACE,
+  DEFAULT_CHART_INTERVAL,
+  readSavedChartInterval,
+} from './chartPreferences';
 import { createFeed, type FeedSource } from './feed';
 import { SyncBadge, SyncFootNote } from './SyncBadge';
 import { DrawingsSync } from './sync/drawings';
@@ -154,86 +160,94 @@ export default function App() {
     let disposeWishlist: () => void = () => undefined;
     let disposeAxisReset: () => void = () => undefined;
 
-    try {
-      const bundle = createFeed();
-      disposeFeed = bundle.dispose;
-      setFeedSource(bundle.source);
+    const start = async () => {
+      const savedInterval = await readSavedChartInterval().catch(() => null);
+      if (disposed) return;
+      const interval = savedInterval ?? DEFAULT_CHART_INTERVAL;
 
-      const wishlist = createWishlist();
-      disposeWishlist = wishlist.dispose;
+      try {
+        const bundle = createFeed();
+        disposeFeed = bundle.dispose;
+        setFeedSource(bundle.source);
 
-      if (import.meta.env.DEV) {
-        (window as Window & { __rekhaFeed?: DataFeed }).__rekhaFeed = bundle.feed;
-      }
+        const wishlist = createWishlist();
+        disposeWishlist = wishlist.dispose;
 
-      created = createWidget(container, {
-        feed: bundle.feed,
-        symbol: 'NIFTY 50',
-        exchange: 'NSE',
-        interval: '15m',
-        intervals: ['5m', '15m', '1h', '1d', '1w'],
-        theme: 'dark',
-        locale: 'en-IN',
-        timezone: 'Asia/Kolkata',
-        priceFormatter: formatAxisPrice,
-        sessionCalendar: NSE_CALENDAR,
-        persist: 'rekha',
-        branding: false,
-        mobile: 'auto',
-        rail: { tools: [...DRAWING_TOOLS] },
-        topbar: true,
-        statusline: true,
-        bottombar: true,
-        indicators: true,
-        lookbackBars: 500,
-        translate: translateWishlist,
-        watchlist: {
-          store: wishlist.store,
-          quotes: bundle.quotes,
-          pollMs: 5000,
-          staleAfterMs: 60_000,
-        },
-      });
-      widgetRef.current = created;
-      setWidget(created);
+        if (import.meta.env.DEV) {
+          (window as Window & { __rekhaFeed?: DataFeed }).__rekhaFeed = bundle.feed;
+        }
 
-      // A small, stable hook for e2e tests and power-user debugging. It holds
-      // no credentials; the widget owns the chart and its local drawings.
-      (window as Window & { __rekha?: Widget }).__rekha = created;
-
-      const widget = created;
-      const chart = widget.chart;
-      chart.setTimeFormatter(
-        createAxisTimeFormatter(() => ({ chart, interval: widget.interval() })),
-      );
-
-      // TradingView resets only the price axis on a double-click of that axis;
-      // the library's default double-click resets the time viewport too. Claim
-      // the gesture when it lands on a price axis and re-fit just that scale.
-      disposeAxisReset = chart.on('dblclick', (event) => {
-        if (event.handled) return;
-        const slot = chart
-          .priceAxisLayout(event.paneIndex)
-          .find((axis) => event.x >= axis.x && event.x < axis.x + axis.width);
-        if (!slot) return;
-        event.handled = true;
-        chart.setPriceAxisAutoFit(event.paneIndex, slot.scaleId, true);
-      });
-
-      drawingSync = new DrawingsSync(created);
-
-      created.ready
-        .then(() => {
-          if (disposed) return;
-          setReady(true);
-          void drawingSync?.start();
-        })
-        .catch((reason: unknown) => {
-          if (!disposed) setError(reason instanceof Error ? reason.message : String(reason));
+        created = createWidget(container, {
+          feed: bundle.feed,
+          symbol: 'NIFTY 50',
+          exchange: 'NSE',
+          interval,
+          intervals: CHART_INTERVALS,
+          theme: 'dark',
+          locale: 'en-IN',
+          timezone: 'Asia/Kolkata',
+          priceFormatter: formatAxisPrice,
+          sessionCalendar: NSE_CALENDAR,
+          persist: CHART_PERSIST_NAMESPACE,
+          branding: false,
+          mobile: 'auto',
+          rail: { tools: [...DRAWING_TOOLS] },
+          topbar: true,
+          statusline: true,
+          bottombar: true,
+          indicators: true,
+          lookbackBars: 500,
+          translate: translateWishlist,
+          watchlist: {
+            store: wishlist.store,
+            quotes: bundle.quotes,
+            pollMs: 5000,
+            staleAfterMs: 60_000,
+          },
         });
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
-    }
+        widgetRef.current = created;
+        setWidget(created);
+
+        // A small, stable hook for e2e tests and power-user debugging. It holds
+        // no credentials; the widget owns the chart and its local drawings.
+        (window as Window & { __rekha?: Widget }).__rekha = created;
+
+        const widget = created;
+        const chart = widget.chart;
+        chart.setTimeFormatter(
+          createAxisTimeFormatter(() => ({ chart, interval: widget.interval() })),
+        );
+
+        // TradingView resets only the price axis on a double-click of that axis;
+        // the library's default double-click resets the time viewport too. Claim
+        // the gesture when it lands on a price axis and re-fit just that scale.
+        disposeAxisReset = chart.on('dblclick', (event) => {
+          if (event.handled) return;
+          const slot = chart
+            .priceAxisLayout(event.paneIndex)
+            .find((axis) => event.x >= axis.x && event.x < axis.x + axis.width);
+          if (!slot) return;
+          event.handled = true;
+          chart.setPriceAxisAutoFit(event.paneIndex, slot.scaleId, true);
+        });
+
+        drawingSync = new DrawingsSync(created);
+
+        created.ready
+          .then(() => {
+            if (disposed) return;
+            setReady(true);
+            void drawingSync?.start();
+          })
+          .catch((reason: unknown) => {
+            if (!disposed) setError(reason instanceof Error ? reason.message : String(reason));
+          });
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : String(reason));
+      }
+    };
+
+    void start();
 
     return () => {
       disposed = true;
